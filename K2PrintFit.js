@@ -1,17 +1,18 @@
 /* =====================================================================
-   K2PrintFit.js - fit any K2 SmartForm to A4 or Letter
-   Companion to K2PrintScaled.css (generic version of
-   PurchaseOrderPrintFit.js).
+   K2PrintFit.js - fit any K2 SmartForm to A4 or Letter (portrait or landscape)
+   Companion to K2PrintScaled.css.
 
    What it does
    - Finds the form's natural design width: for each form row, it adds
      up the views/controls that have a fixed pixel width (e.g. 500px)
-     and takes the widest row. Views set to 100% stretch to whatever
-     width is chosen, so they don't count. If no view has a fixed
-     width, DEFAULT_WIDTH is used.
-   - Lays the form out at that width and zooms it down to fit the page.
-     It fits one page when it can at a readable size (MIN_ZOOM);
-     otherwise it fits the page width and flows onto more pages.
+     and takes the widest row.
+   - If NO view has a fixed width (all 100%), the form already flows to
+     the paper, so nothing is scaled. Use &width=<px> to force scaling.
+   - Otherwise it lays the form out at that width and zooms it down:
+       fit=page  (default) one page when it can at a readable size
+                 (MIN_ZOOM), else fit the width and flow onto more pages
+       fit=width  always fit the width only; use this for forms with
+                 their own page breaks (e.g. a certificate on page 2)
      It never enlarges a form that is already narrower than the page.
 
    When it runs
@@ -21,23 +22,25 @@
      controls (first 15 seconds).
 
    URL options (all optional)
-     &pdf=1             PDF render mode (K2 PDF Converter)
-     &paper=a4|letter   fit that exact paper; default fits both
-     &margin=<inches>   page margin; default 1 with &pdf=1 (converter's
-                        72pt default), 0.5 for browser print
-     &width=<px>        force the design width (e.g. &width=1200)
+     &pdf=1                  PDF render mode (K2 PDF Converter)
+     &paper=a4|letter        fit that exact paper; default fits both
+     &orient=landscape       landscape paper (default portrait)
+     &fit=page|width         see above (default page)
+     &margin=<inches>        page margin; default 0.5 (matches the
+                             @page rule in K2PrintScaled.css)
+     &width=<px>             force the design width (e.g. &width=1200)
 
    Load on a form: a Data Label with Literal checked containing
-     <script src="https://cdn.jsdelivr.net/gh/jasonr31/css@main/K2PrintFit.js"></script>
+     <script src="https://cdn.jsdelivr.net/gh/jasonr31/css@<commit>/K2PrintFit.js"></script>
+   Pin a commit rather than @main so a repo change can't break live forms.
    ===================================================================== */
 (function () {
   if (window.__k2PrintFit) return;          // load once
   window.__k2PrintFit = true;
 
-  var DEFAULT_WIDTH = 1000;                 // px, when no view has a fixed width
   var MIN_ZOOM = 0.55;                      // below this, paginate instead
   var MAX_ZOOM = 1;                         // never enlarge
-  var PAPER = {                             // width x height in inches
+  var PAPER = {                             // portrait width x height in inches
     letter: [8.5, 11],
     a4: [8.27, 11.69],
     any: [8.27, 11]                         // smallest of each: fits both
@@ -45,13 +48,15 @@
 
   var params = new URLSearchParams(location.search.toLowerCase());
   var isPdf = params.get('pdf') === '1';
-  var paper = PAPER[params.get('paper')] || PAPER.any;
+  var paper = (PAPER[params.get('paper')] || PAPER.any).slice();
+  if (params.get('orient') === 'landscape') paper.reverse();
+  var fitMode = params.get('fit') === 'width' ? 'width' : 'page';
   var marginIn = parseFloat(params.get('margin'));
-  if (isNaN(marginIn)) marginIn = isPdf ? 1 : 0.5;
+  if (isNaN(marginIn)) marginIn = 0.5;      // same as @page in the CSS
   var forcedWidth = parseFloat(params.get('width'));
   var root = document.documentElement;
 
-  // Sum of fixed px widths per form row; widest row wins.
+  // Sum of fixed px widths per form row; widest row wins. 0 = none fixed.
   function designWidth(form) {
     if (forcedWidth > 0) return forcedWidth;
     var widest = 0;
@@ -67,7 +72,12 @@
       }
       if (sum > widest) widest = sum;
     }
-    return widest || DEFAULT_WIDTH;
+    return widest;
+  }
+
+  function clearFit() {
+    root.style.removeProperty('--print-width');
+    root.style.removeProperty('--print-zoom');
   }
 
   function fit() {
@@ -77,11 +87,18 @@
     var availH = (paper[1] - 2 * marginIn) * 96 - 2;    // 2px rounding guard
 
     var width = designWidth(form);
+    if (!width) { clearFit(); return 1; }               // 100% views: let it flow
+
     root.style.setProperty('--print-width', width + 'px');
     root.style.setProperty('--print-zoom', '1');        // measure unscaled
-    var h = form.getBoundingClientRect().height;
 
     var widthZoom = Math.min(MAX_ZOOM, availW / width);
+    if (fitMode === 'width') {
+      root.style.setProperty('--print-zoom', widthZoom.toFixed(4));
+      return widthZoom;
+    }
+
+    var h = form.getBoundingClientRect().height;
     var zoom = Math.min(widthZoom, availH / h);
     if (zoom < MIN_ZOOM) {                              // too tall: paginate
       root.style.setProperty('--print-zoom', widthZoom.toFixed(4));
@@ -101,8 +118,7 @@
   function exitPrint() {
     if (!isPdf) {
       root.classList.remove('pdf-render');
-      root.style.removeProperty('--print-width');
-      root.style.removeProperty('--print-zoom');
+      clearFit();
     }
   }
 
